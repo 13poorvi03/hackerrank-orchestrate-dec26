@@ -1,0 +1,321 @@
+ORCHESTRATEAI - ARCHITECTURE AND WORKING PROCESS
+================================================
+
+1. PURPOSE
+---------
+OrchestrateAI recommends how to allocate campaign budget using campaign
+requests, client briefs, historical performance, placement eligibility,
+creative analysis, campaign constraints, and outcome evidence. The system
+provides a web dashboard, a per-case decision workflow, an evaluator, and a
+CSV export for the HackerRank Orchestrate challenge.
+
+The application is composed of:
+
+  - A Next.js frontend in frontend/
+  - A FastAPI backend in backend/app.py
+  - Decision and analysis modules in agent/
+  - Evaluation logic in evaluation/
+  - Campaign, creative, and performance data in the repository dataset/
+
+
+2. HIGH-LEVEL REQUEST FLOW
+--------------------------
+
+  Marketing request
+        |
+        v
+  Campaign understanding
+        |
+        v
+  SQL evidence retrieval and candidate evaluation
+        |
+        +--> Relevant scopes and limits
+        +--> Delivery, outcome, and secondary reports
+        +--> Completed A/B test evidence
+        |
+        v
+  Creative, video, and narrative analysis
+        |
+        v
+  Constraint checks, candidate scoring, and budget allocation
+        |
+        v
+  Rationale, creative recommendations, comparisons, and citations
+        |
+        +--> API decision response and agent trace
+        +--> Evaluation verdict
+        +--> output.csv generation
+
+The diagram represents logical responsibilities. The current LangGraph is
+implemented as five sequential graph nodes; some responsibilities below share
+a graph node rather than running as separate graph nodes.
+
+
+3. LANGGRAPH AND AGENT MODULES
+------------------------------
+The graph is compiled and invoked in agent/orchestrator.py.
+
+Graph node 1: campaign_understanding
+  Module: Campaign Understanding Engine
+  Code: agent/campaign_engine.py
+  Reads the request and its campaign brief. Produces a campaign context with
+  objective, success event, budget, secondary metric, parsed directives, and
+  constraints. Directives can include caps, reservations, indivisible blocks,
+  minimum outcome thresholds, and test requirements.
+
+Graph node 2: sql_intelligence
+  Module: SQL Intelligence Engine
+  Code: agent/sql_engine.py
+  Loads the SQLite evidence into an indexed in-memory store. Evaluates the
+  case's client and peer candidates, retrieves eligible scopes and limits,
+  calculates available performance metrics, and reconstructs completed A/B
+  findings. Reports are filtered using the case's as_of date and, where
+  relevant, their effective dates.
+
+Graph node 3: multimodal_creative_story
+  Modules: Image Creative Analyzer, Video Creative Analyzer, Story Impact
+  Analyzer
+  Code: agent/image_analyzer.py, agent/video_analyzer.py, and
+  agent/story_analyzer.py
+  Analyzes unique candidate ads. Image analysis scores visual dimensions;
+  video analysis combines creative analysis with available video-segment
+  telemetry; story analysis scores the narrative dimensions and derives an
+  archetype and explanation.
+
+Graph node 4: strategy_budget
+  Modules: Strategy Decision Engine and Budget Allocation Agent
+  Code: agent/strategy_engine.py and agent/budget_agent.py
+  Applies eligibility and compliance gates, calculates weighted campaign
+  scores, ranks candidates, and allocates budget while respecting caps and
+  request-specific constraints.
+
+Graph node 5: explanation
+  Modules: Explanation Engine and Output planning
+  Code: agent/explanation_engine.py
+  Builds decision metrics, creative recommendations, proposed tests when
+  appropriate, evidence references, comparisons, rationale, and the
+  strategist summary. The completed DecisionPlan is returned by run_case().
+
+The ten logical modules are intentionally kept distinct in the architecture
+description even when multiple modules execute inside one graph node.
+
+
+4. DATA SOURCES AND EVIDENCE
+----------------------------
+The application reads campaign data from the repository's dataset/ folder.
+
+  marketing_requests.csv
+    The scored requests: case, campaign, objective, budget, reporting cutoff,
+    success event, and secondary-metric rule.
+
+  campaign_briefs/
+    Campaign goals, target audience, success criteria, and other brief context.
+
+  media/
+    Image and video assets referenced by the ad catalog.
+
+  ads.sqlite
+    Ad copy, creative identifiers, CTA labels, and media paths.
+
+  case_scopes.sqlite
+    Case-specific markets, audiences, placements, eligibility, and scope caps.
+
+  delivery_report.sqlite
+    Historical delivery, impressions, engagement, spend, and delivery dates.
+
+  outcome_reports.sqlite
+    Funnel and qualifying outcome reports.
+
+  secondary_reports.sqlite
+    Secondary metric numerators, denominators, and reporting windows.
+
+  ad_limits.sqlite
+    Ad-specific spending and fulfillment limits.
+
+  ab_tests.sqlite
+    Completed comparison arms and their associated deliveries.
+
+  video_segment_metrics.sqlite
+    Playback retention and CTA engagement by video time segment.
+
+SQLIntelligenceStore loads the eight SQLite databases in read-only mode and
+indexes their contents for case evaluation. The system filters evidence by the
+request's as_of date so reports not yet available at the decision date are not
+used. Evidence references in a decision identify the records used to support
+the recommendation.
+
+
+5. SCORING AND ALLOCATION
+-------------------------
+The Strategy Decision Engine uses the configured scoring weights:
+
+  Business performance       40 percent
+  Creative quality           20 percent
+  Story impact               20 percent
+  Media impact               10 percent
+  Constraint compliance      10 percent
+
+Eligibility, creative compliance, and secondary-metric checks are applied as
+gates in addition to the score. A high score alone does not override an
+ineligible scope or a failed constraint.
+
+The Budget Allocation Agent then applies the request budget and candidate
+capacity. It observes applicable scope caps, ad limits, shared caps,
+reservations, indivisible booking blocks, and other parsed directives. Any
+budget that cannot be safely allocated remains unallocated.
+
+
+6. EXPLANATION, TRACE, AND EXECUTIVE VIEWS
+------------------------------------------
+The decision response includes ranked candidates, allocations, metrics,
+creative recommendations, comparisons, a rationale, and evidence references.
+It also includes a trace of the workflow steps with timestamps, outputs, and
+evidence identifiers. Evaluation is performed for the case detail response and
+is included as the final trace event.
+
+Additional explainability views use existing case evidence:
+
+  Executive brief
+    Summarizes the campaign, decision, allocated budget, confidence, reasons,
+    expected outcome when supportable, strategic insight, and next action.
+
+  Why this creative won
+    Compares funded candidates with eligible alternatives using observed
+    candidate metrics and score components.
+
+  Counterfactual analysis
+    Estimates the outcome difference for alternative funding using confirmed
+    historical rates and feasible amounts when data is available. These are
+    directional estimates, not guaranteed results.
+
+  Confidence decomposition
+    Shows evidence quality, constraint compliance, narrative, creative, and
+    data coverage signals. Component values are diagnostic and are not
+    additive percentages.
+
+  Creative improvement recommendations
+    Uses low-scoring visual or story dimensions to suggest concrete design
+    changes. Recommendations do not claim a causal performance lift without a
+    controlled test.
+
+  Winning Creative DNA
+    Summarizes descriptive cross-campaign patterns, such as concise copy,
+    explicit CTAs, value-first messaging, product prominence, problem framing,
+    and transformation structure. The observed patterns are not causal proof.
+
+Executive reports can be downloaded as Markdown. Boardroom Mode shows the
+decision, budget, confidence, why it won, top evidence, and expected outcome
+without technical detail.
+
+
+7. EVALUATION AND OUTPUT CSV
+----------------------------
+The evaluator in evaluation/main.py checks generated rows for valid evidence,
+reasoning, budget reconciliation, eligible scopes, and applicable spending
+limits. Evaluation reports are written under evaluation/.
+
+The Output Generator in agent/output_generator.py writes output.csv using the
+challenge's required columns, in this order:
+
+  case_id
+  allocations_json
+  unallocated_budget_usd
+  decision_metrics_json
+  creative_recommendations_json
+  comparisons_json
+  evidence_refs_json
+  rationale
+
+The internal agent trace and executive views are API/dashboard additions; they
+do not replace or alter the required CSV column schema.
+
+
+8. WEB APPLICATION
+------------------
+The FastAPI application is backend/app.py and normally listens on port 8000.
+The Next.js dashboard is in frontend/ and normally listens on port 3000.
+
+Dashboard pages:
+
+  /             Dashboard
+  /campaigns    Campaign Explorer
+  /creatives    Creative Intelligence
+  /decisions    Decision Center and per-case trace
+  /insights     Strategist Insights and Winning Creative DNA
+  /evaluation   Evaluation results
+  /executive    Executive Reports and Boardroom Mode
+  /architecture Architecture diagram and component responsibilities
+  /demo         Seven-step guided walkthrough
+
+Important backend routes:
+
+  GET  /api/health
+  GET  /api/dashboard
+  GET  /api/campaigns
+  GET  /api/campaigns/{campaign_id}
+  GET  /api/creatives
+  GET  /api/decisions
+  GET  /api/decisions/{case_id}
+  POST /api/decisions/{case_id}/rerun
+  GET  /api/decisions/{case_id}/report.md
+  GET  /api/insights
+  GET  /api/evaluation
+  GET  /api/export/output.csv
+
+Decision plans and the creative catalog are cached in memory after first use.
+The first request for data-heavy dashboard pages can take longer because the
+application prepares the scored cases and creative catalog.
+
+
+9. RUNNING THE APPLICATION ON WINDOWS
+-------------------------------------
+Install Python dependencies from the repository root:
+
+  python -m pip install -r code/requirements.txt
+
+Install frontend dependencies:
+
+  Set-Location .\code\frontend
+  npm.cmd install
+  Set-Location ..\..
+
+Start the backend in one PowerShell terminal from the repository root:
+
+  python -m uvicorn backend.app:app --app-dir code --host 127.0.0.1 --port 8000
+
+Start the frontend in a second PowerShell terminal:
+
+  Set-Location .\code\frontend
+  npm.cmd run build
+  npm.cmd run start
+
+Open:
+
+  Dashboard:      http://localhost:3000
+  Backend health: http://127.0.0.1:8000/api/health
+
+For frontend development with hot reload, run npm.cmd run dev instead of the
+build and start commands.
+
+
+10. OPTIONAL LIVE VISION
+------------------------
+The default analysis mode runs without external model credentials. Optional
+live vision can be configured through GEMINI_API_KEY, GOOGLE_API_KEY, or
+OPENAI_API_KEY in the process environment. The CLI accepts --live-vision.
+
+Provider credentials must be kept out of source control. Live model requests
+may incur provider costs and may vary in descriptive output. The CLI tracks
+usage in evaluation/usage_report.md.
+
+
+11. REPRODUCIBILITY NOTES
+-------------------------
+- Evidence is constrained to the case's as_of date.
+- The default local analysis mode does not require external model calls.
+- Outcome projections use confirmed historical outcome rates when available
+  and are explicitly directional.
+- Creative suggestions are recommendations to test, not promises of uplift.
+- Creative DNA results describe historical candidate and allocation patterns;
+  correlation does not establish causation.
+- Confidence component scores are diagnostic signals, not additive values.
